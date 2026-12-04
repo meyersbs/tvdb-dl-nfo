@@ -1,4 +1,4 @@
-# tvdb-nfo-dl
+# tvdb-dl-nfo
 
 Pull TV series and episode metadata from TVDB (using your own API key) and write NFO files to disk.
 
