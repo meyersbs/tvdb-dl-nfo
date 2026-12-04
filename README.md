@@ -60,7 +60,7 @@ I welcome pull requests for additional formats and metadata. Pull requests that 
 
 ## License
 
-[MIT][LICENSE]
+[MIT](LICENSE)
 
 ## References
 
