@@ -49,8 +49,7 @@ $ python3 tvdb-dl-nfo.py ~/.tvdb-dl-nfo/config 77995 dvd eng /path/to/series/Cat
 ## Limitations
 
 - This code was written and tested on Linux. I have no idea if it will work on Windows/Mac.
-- This code assumes your episodes names contain season/episode numbers in exactly this format: `S01E01`, `S02E10`, etc. It will not work with `1x01` formatted files.
-- This code doesn't handle multi-episode files, e.g. `S01E01-E02`
+- This code assumes your episodes names contain season/episode numbers in exactly this format: `S01E01`, `S02E10-E12`, etc. It will not work with `1x01` formatted files.
 - This code doesn't write all available metadata, just the basics, e.g. title, summary, air date, etc.
 - This code doesn't handle movies.
 

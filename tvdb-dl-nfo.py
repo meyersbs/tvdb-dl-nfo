@@ -20,8 +20,10 @@ LOCAL_SHOW_PATH = None
 EPISODE_FILES = None
 
 RE_EPISODE = re.compile(r"S\d\dE\d\d")
+RE_EPISODE_2 = re.compile(r"S\d\dE\d\d-E\d\d")
 RE_SEASON = re.compile(r"S\d+")
 RE_NUMBER = re.compile(r"E\d+")
+RE_NUMBER_2 = re.compile(r"E\d+-E\d+")
 
 SHOW_NFO_STRING = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <tvshow>
@@ -31,8 +33,9 @@ SHOW_NFO_STRING = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <year>{year}</year>
 </tvshow>
 """
-EPISODE_NFO_STRING = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<episodedetails>
+EPISODE_NFO_XML ="""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+"""
+EPISODE_NFO_STRING ="""<episodedetails>
     <title>{name}</title>
     <season>{season}</season>
     <episode>{number}</episode>
@@ -89,34 +92,70 @@ def getLocalFilePaths():
         exit
 
 
-def getOrderString(episode):
+def getOrderString(episode_file):
     """
-    Grab the Season/Episode string from the episode filename, e.g. "S01E01".
+    Grab the Season/Episode string from the episode filename, e.g. "S01E01" or "S01E01-E02"
     """
-    order_string = None
-    result = RE_EPISODE.search(episode)
+    # First, see if this is a multi-episode file
+    result = RE_EPISODE_2.search(episode_file)
     if result:
+        order_string = result.group()
+    else:
+        # If we get here, it's a single episode file
+        result = RE_EPISODE.search(episode_file)
         order_string = result.group()
 
     return order_string
 
 
-def episodeMatch(meta_season, meta_number):
+def getSeason(order_string):
     """
-    Given the season and episode number from the TVDB API results, find the
-    file with the matching season and episode number.
+    Return the season number within the given order_string.
     """
-    for episode in EPISODE_FILES:
-        result = RE_EPISODE.search(episode)
-        if result:
-            order_string = result.group()
-            file_season = int(RE_SEASON.search(order_string).group()[1:])
-            file_number = int(RE_NUMBER.search(order_string).group()[1:])
+    result = int(RE_SEASON.search(order_string).group()[1:])
 
-            if file_season == meta_season and file_number == meta_number:
-                return episode
+    return result
 
-    return False
+
+def getNumbers(order_string):
+    """
+    Return a list of episode numbers within the fiven order_string.
+    """
+    numbers = list()
+    result = RE_NUMBER_2.search(order_string)
+    if result:
+        start = int(result.group().split("-")[0][1:])
+        end = int(result.group().split("-")[1][1:])
+        for i in range(start, end+1):
+            numbers.append(i)
+    else:
+        result = RE_NUMBER.search(order_string)
+        numbers.append(int(result.group()[1:]))
+
+    return numbers
+
+
+def matchEpisodes(episode_dict):
+    """
+    For each episode file, create a dictionary mapping to the relevant episode metadata.
+    """
+    output_dict = dict()
+    for episode_file in EPISODE_FILES:
+        output_dict[episode_file] = list()
+        order_string = getOrderString(episode_file)
+        season = getSeason(order_string)
+        numbers = getNumbers(order_string)
+
+        for number in numbers:
+            try:
+                output_dict[episode_file].append(episode_dict[season][number])
+            except:
+                print("NOT FOUND ON TVBD: Season {}, Episode {}. Skipping...".format(
+                    season, number)
+                )
+                output_dict.pop(episode_file)
+
+    return output_dict
 
 
 def formatText(text):
@@ -129,29 +168,34 @@ def formatText(text):
         return escape(str(text))
 
 
-def writeEpisodeNFO(season, number, name, overview, aired, episode_file):
+def writeEpisodesNFO(episode_file, episodes_metadata):
     """
-    Write the nfo file to disk alongside the episode file.
+    Write the nfo file to disk alongside each episode file.
     """
     loc = os.path.splitext(episode_file)[0] + ".nfo"
-    episode_nfo_string = EPISODE_NFO_STRING.format(
-        name = formatText(name),
-        season = season,
-        number = number,
-        overview = formatText(overview),
-        aired = aired,
-    )
+
+    metadata = EPISODE_NFO_XML
+    # For each episode contained in this file, concatenate the formated metadata
+    for episode in episodes_metadata:
+        episode_nfo_string = EPISODE_NFO_STRING.format(
+            name = episode[2],
+            season = episode[0],
+            number = episode[1],
+            overview = episode[3],
+            aired = episode[4],
+        )
+        metadata = metadata + episode_nfo_string
 
     if os.path.exists(loc):
         if OVERWRITE:
             with open(loc, "w") as f:
-                f.write(episode_nfo_string)
+                f.write(metadata)
                 print("WROTE: {}".format(loc))
         else:
             print("DID NOT OVERWRITE: {}".format(loc))
     else:
         with open(loc, "w") as f:
-            f.write(episode_nfo_string)
+            f.write(metadata)
             print("WROTE: {}".format(loc))
 
 
@@ -196,8 +240,9 @@ def writeNfoFiles(client):
 
     # Get a list of episodes from the TVDB API
     episodes = client.get_series_episodes(TVDB_ID, season_type=TVDB_ORDER, lang=TVDB_LANG)
-    # For each episode, grab the metadata we care about, then try to match to an episode on disk.
-    # If there's a match, write the metadata to an NFO file alongside the episode file.
+
+    # For each episode, grab the metadata we care about and stuff it into a dictionary.
+    episodes_dict = dict()
     for episode in episodes["episodes"]:
         season = episode["seasonNumber"]
         number = episode["number"]
@@ -205,11 +250,17 @@ def writeNfoFiles(client):
         overview = episode["overview"]
         aired = episode["aired"]
 
-        episode_file = episodeMatch(season, number)
-        if episode_file:
-            writeEpisodeNFO(season, number, name, overview, aired, episode_file)
-        else:
-            pass # The episode wasn't found on disk, do nothing
+        if season not in episodes_dict.keys():
+            episodes_dict[season] = dict()
+        episodes_dict[season][number] = [season, number, name, overview, aired]
+
+    # Build a big dictionary with the episode filename as the keys. Each key points to a list of
+    # episodes with their metadata.
+    episode_files = matchEpisodes(episodes_dict)
+
+    # For each episode file, write the nfo to disk.
+    for key in sorted(episode_files.keys()):
+        writeEpisodesNFO(key, episode_files[key])
 
 
 #### MAIN ##########################################################################################
